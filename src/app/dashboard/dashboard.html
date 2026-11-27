@@ -12,6 +12,13 @@
       </a>
     </nav>
 
+    <nav class="py-2 px-4">
+      <a href="#" class="flex items-center gap-3 px-4 py-3 bg-gray-800 rounded-lg text-sm font-medium">
+        <svg class="w-5 h-5 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7h18M5 7l1 12h12l1-12M9 7V5a3 3 0 016 0v2"></path></svg>
+        Reconocer placas
+      </a>
+    </nav>
+
     <nav class="flex-1 py-6 px-4 space-y-2">
       <a href="#" class="flex items-center gap-3 px-4 py-3 bg-gray-800 rounded-lg text-sm font-medium">
         <svg class="w-5 h-5 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"></path></svg>
@@ -56,6 +63,7 @@
           @case ('historial') { Historial de ingresos y salidas }
           @case ('tendencia') { Tendencia semanal }
           @case ('prediccion') { Predicción de aforo }
+          @case ('placas') { Reconocimiento de placas }
           @default { Monitor de Estacionamiento }
         }
       </h1>
@@ -72,7 +80,80 @@
     <div class="flex-1 overflow-y-auto p-8">
       <div class="max-w-6xl mx-auto space-y-6">
 
-        @if (seccionActiva() !== 'monitor') {
+        @if (seccionActiva() === 'placas') {
+          <section class="space-y-6">
+            <div>
+              <h2 class="text-2xl font-semibold text-gray-900">Reconocimiento de placas</h2>
+              <p class="mt-1 text-sm text-gray-500">
+                YOLO detecta las placas en la cámara y guarda una captura cuando alcanza la confianza configurada.
+              </p>
+            </div>
+
+            @if (errorPlacas()) {
+              <div role="alert" class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+                {{ errorPlacas() }}
+              </div>
+            }
+
+            <div class="flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
+              @if (detectorActivo()) {
+                <button type="button" (click)="detenerDetectorPlacas()" [disabled]="controlandoPlacas() || estadoPlacas().estado === 'stopping'"
+                  class="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50">
+                  {{ estadoPlacas().estado === 'loading' ? 'Cancelar inicio' : estadoPlacas().estado === 'stopping' ? 'Deteniendo...' : 'Detener detección' }}
+                </button>
+              } @else {
+                <button type="button" (click)="iniciarDetectorPlacas()" [disabled]="controlandoPlacas()"
+                  class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
+                  Iniciar detección
+                </button>
+              }
+              <span class="text-sm text-gray-600">
+                Estado: <strong>{{ estadoPlacas().estado }}</strong>
+              </span>
+              @if (estadoPlacas().fuente) {
+                <span class="text-sm text-gray-500">Fuente: {{ estadoPlacas().fuente }}</span>
+              }
+              <span class="text-sm text-gray-500">Capturas: {{ estadoPlacas().totalCapturas }}</span>
+            </div>
+
+            @if (estadoPlacas().estado === 'running') {
+              <div class="overflow-hidden rounded-xl border border-gray-200 bg-black shadow-sm">
+                <img src="/api/placas/video" alt="Video en vivo con detecciones de placas"
+                  class="mx-auto max-h-[65vh] w-full object-contain">
+              </div>
+            } @else if (estadoPlacas().estado === 'loading') {
+              <div class="rounded-xl border border-dashed border-gray-300 bg-white p-10 text-center text-sm text-gray-500">
+                Cargando modelo y conectando con la cámara...
+              </div>
+            } @else {
+              <div class="rounded-xl border border-dashed border-gray-300 bg-white p-10 text-center text-sm text-gray-500">
+                Inicia la detección para ver el video procesado.
+              </div>
+            }
+
+            <article class="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+              <div class="border-b border-gray-200 px-5 py-4">
+                <h3 class="font-semibold text-gray-900">Placas capturadas</h3>
+              </div>
+              @if (capturasPlacas().length === 0) {
+                <p class="p-6 text-sm text-gray-500">Todavía no hay capturas en esta sesión.</p>
+              } @else {
+                <div class="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2 lg:grid-cols-3">
+                  @for (captura of capturasPlacas(); track captura.imagen) {
+                    <article class="overflow-hidden rounded-lg border border-gray-200">
+                      <img [src]="captura.imagen" [alt]="'Placa detectada del vehículo ' + captura.id"
+                        class="h-32 w-full bg-gray-100 object-contain">
+                      <div class="space-y-1 p-3 text-xs text-gray-600">
+                        <p>Vehículo #{{ captura.id }} · confianza {{ captura.confianza }}</p>
+                        <p>{{ captura.ancho }} × {{ captura.alto }} px · {{ captura.fechaHora }}</p>
+                      </div>
+                    </article>
+                  }
+                </div>
+              }
+            </article>
+          </section>
+        } @else if (seccionActiva() !== 'monitor') {
           <section class="space-y-6">
             <div>
               <h2 class="text-2xl font-semibold text-gray-900">

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from flask import Flask, jsonify, request, send_from_directory
 from flask_cors import CORS
+from plate_detector import CAPTURES_DIR, plate_detector
 
 try:
     import serial
@@ -29,6 +30,8 @@ PUERTO = os.getenv("ARDUINO_PORT")  # Ejemplo Windows: COM3; Linux: /dev/ttyACM0
 BAUDIOS = int(os.getenv("ARDUINO_BAUD", "9600"))
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", "")
+HARDWARE_ENABLED = os.getenv("HARDWARE_ENABLED", "true").lower() in ("1", "true", "yes")
+FRONTEND_DIR = BASE_DIR / "dist" / "vehicle-iot" / "browser"
 
 supabase = None
 if SUPABASE_URL and SUPABASE_KEY:
@@ -115,8 +118,87 @@ def buscar_puerto():
 
 @app.get("/")
 def home():
+    if (FRONTEND_DIR / "index.html").is_file():
+        return send_from_directory(FRONTEND_DIR, "index.html")
     # Angular debe ejecutarse con `npm start` en su propio servidor (puerto 4200).
-    return jsonify({"mensaje": "API de control de aforo activa", "endpoints": ["/api/aforo", "/api/historial", "/api/roles"]})
+    return jsonify({
+        "mensaje": "API de control de aforo activa",
+        "endpoints": [
+            "/api/aforo",
+            "/api/historial",
+            "/api/roles",
+            "/api/placas/estado",
+            "/api/placas/iniciar",
+            "/api/placas/detener",
+            "/api/placas/capturas",
+            "/api/placas/video",
+        ],
+    })
+
+
+@app.get("/healthz")
+def health_check():
+    return jsonify({"status": "ok"})
+
+
+@app.get("/<path:asset_path>")
+def frontend_asset(asset_path):
+    if asset_path.startswith("api/"):
+        return jsonify({"error": "No encontrado"}), 404
+    if not FRONTEND_DIR.is_dir():
+        return jsonify({"error": "No encontrado"}), 404
+    if (FRONTEND_DIR / asset_path).is_file():
+        return send_from_directory(FRONTEND_DIR, asset_path)
+    return send_from_directory(FRONTEND_DIR, "index.html")
+
+
+@app.get("/api/placas/estado")
+def estado_placas():
+    return jsonify(plate_detector.status())
+
+
+@app.post("/api/placas/iniciar")
+def iniciar_placas():
+    if not HARDWARE_ENABLED:
+        return jsonify({
+            "error": "La cámara y el modelo no están disponibles en Render. "
+                     "Ejecuta el backend en un equipo conectado a la cámara."
+        }), 503
+    if not plate_detector.start():
+        return jsonify({"error": "El detector de placas ya está activo o iniciando."}), 409
+    return jsonify(plate_detector.status()), 202
+
+
+@app.post("/api/placas/detener")
+def detener_placas():
+    return jsonify(plate_detector.stop()), 202
+
+
+@app.get("/api/placas/capturas")
+def obtener_capturas_placas():
+    return jsonify(plate_detector.captures())
+
+
+@app.get("/api/placas/capturas/<path:nombre_archivo>")
+def obtener_imagen_placa(nombre_archivo):
+    return send_from_directory(CAPTURES_DIR, nombre_archivo)
+
+
+@app.get("/api/placas/video")
+def video_placas():
+    def transmitir():
+        while True:
+            frame = plate_detector.frame()
+            if frame is not None:
+                yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + frame + b"\r\n"
+            elif plate_detector.status()["estado"] in ("stopped", "error"):
+                break
+            time.sleep(0.05)
+
+    return app.response_class(
+        transmitir(),
+        mimetype="multipart/x-mixed-replace; boundary=frame",
+    )
 
 
 @app.get("/api/aforo")
@@ -204,7 +286,9 @@ def leer_arduino():
 
 
 if __name__ == "__main__":
-    hilo = threading.Thread(target=leer_arduino, daemon=True, name="lector-arduino")
-    hilo.start()
-    print("Flask API disponible en http://127.0.0.1:5000")
-    app.run(host="127.0.0.1", port=5000, debug=False, use_reloader=False, threaded=True)
+    if HARDWARE_ENABLED:
+        hilo = threading.Thread(target=leer_arduino, daemon=True, name="lector-arduino")
+        hilo.start()
+    port = int(os.getenv("PORT", "5000"))
+    print(f"Flask API disponible en el puerto {port}")
+    app.run(host="127.0.0.1", port=port, debug=False, use_reloader=False, threaded=True)

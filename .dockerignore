@@ -1,0 +1,10 @@
+.git
+.angular
+.vscode
+__pycache__
+node_modules
+dist
+capturas_placas
+*.ipynb
+mi_modelo_placa.pt
+registro_aforo.csv

@@ -21,8 +21,24 @@ interface DiaTendencia {
   salidas: number;
 }
 
+interface EstadoPlacas {
+  estado: 'stopped' | 'loading' | 'running' | 'stopping' | 'error';
+  error: string | null;
+  totalCapturas: number;
+  fuente: string | null;
+}
+
+interface CapturaPlaca {
+  id: number;
+  confianza: number;
+  ancho: number;
+  alto: number;
+  fechaHora: string;
+  imagen: string;
+}
+
 type FiltroHistorial = 'TODOS' | 'ENTRADA' | 'SALIDA';
-type SeccionDashboard = 'monitor' | 'historial' | 'tendencia' | 'prediccion';
+type SeccionDashboard = 'monitor' | 'historial' | 'tendencia' | 'prediccion' | 'placas';
 
 @Component({
   selector: 'app-dashboard',
@@ -47,6 +63,16 @@ export class Dashboard implements OnInit, OnDestroy {
   cargandoAnalitica = signal<boolean>(false);
   errorAnalitica = signal<string | null>(null);
   historialAnaliticoCargado = signal<boolean>(false);
+  estadoPlacas = signal<EstadoPlacas>({
+    estado: 'stopped',
+    error: null,
+    totalCapturas: 0,
+    fuente: null
+  });
+  capturasPlacas = signal<CapturaPlaca[]>([]);
+  errorPlacas = signal<string | null>(null);
+  controlandoPlacas = signal<boolean>(false);
+  detectorActivo = computed(() => ['loading', 'running', 'stopping'].includes(this.estadoPlacas().estado));
   readonly filtrosHistorial: { valor: FiltroHistorial; etiqueta: string }[] = [
     { valor: 'TODOS', etiqueta: 'Todos' },
     { valor: 'ENTRADA', etiqueta: 'Ingresos' },
@@ -119,7 +145,10 @@ export class Dashboard implements OnInit, OnDestroy {
 
   ngOnInit() {
     this.obtenerDatos();
-    this.intervalo = setInterval(() => this.obtenerDatos(), 2000);
+    this.intervalo = setInterval(() => {
+      this.obtenerDatos();
+      this.obtenerEstadoPlacas();
+    }, 2000);
   }
 
   ngOnDestroy() {
@@ -128,7 +157,12 @@ export class Dashboard implements OnInit, OnDestroy {
 
   cambiarSeccion(seccion: SeccionDashboard) {
     this.seccionActiva.set(seccion);
-    if (seccion !== 'monitor') this.obtenerHistorialCompleto();
+    if (seccion === 'placas') {
+      this.obtenerEstadoPlacas();
+      this.obtenerCapturasPlacas();
+    } else if (seccion !== 'monitor') {
+      this.obtenerHistorialCompleto();
+    }
   }
 
   navegarDesdeMenu(event: MouseEvent) {
@@ -151,11 +185,45 @@ export class Dashboard implements OnInit, OnDestroy {
       case 'predicción':
         this.cambiarSeccion('prediccion');
         break;
+      case 'reconocer placas':
+        this.cambiarSeccion('placas');
+        break;
     }
   }
 
   recargarHistorial() {
     this.obtenerHistorialCompleto();
+  }
+
+  iniciarDetectorPlacas() {
+    this.controlandoPlacas.set(true);
+    this.errorPlacas.set(null);
+    this.http.post<EstadoPlacas>('/api/placas/iniciar', {}).subscribe({
+      next: (estado) => {
+        this.estadoPlacas.set(estado);
+        this.controlandoPlacas.set(false);
+      },
+      error: (error: { error?: { error?: string } }) => {
+        this.errorPlacas.set(error.error?.error ?? 'No se pudo iniciar el detector de placas.');
+        this.controlandoPlacas.set(false);
+        this.obtenerEstadoPlacas();
+      }
+    });
+  }
+
+  detenerDetectorPlacas() {
+    this.controlandoPlacas.set(true);
+    this.errorPlacas.set(null);
+    this.http.post<EstadoPlacas>('/api/placas/detener', {}).subscribe({
+      next: (estado) => {
+        this.estadoPlacas.set(estado);
+        this.controlandoPlacas.set(false);
+      },
+      error: () => {
+        this.errorPlacas.set('No se pudo detener el detector de placas.');
+        this.controlandoPlacas.set(false);
+      }
+    });
   }
 
   seleccionarFiltro(filtro: FiltroHistorial) {
@@ -198,6 +266,24 @@ export class Dashboard implements OnInit, OnDestroy {
       next: (data) => {
         this.historial.set([...data].reverse());
       }
+    });
+  }
+
+  private obtenerEstadoPlacas() {
+    this.http.get<EstadoPlacas>('/api/placas/estado').subscribe({
+      next: (estado) => {
+        this.estadoPlacas.set(estado);
+        if (estado.estado === 'error') this.errorPlacas.set(estado.error);
+        if (this.seccionActiva() === 'placas') this.obtenerCapturasPlacas();
+      },
+      error: () => this.errorPlacas.set('No se pudo consultar el estado del detector de placas.')
+    });
+  }
+
+  private obtenerCapturasPlacas() {
+    this.http.get<CapturaPlaca[]>('/api/placas/capturas').subscribe({
+      next: (capturas) => this.capturasPlacas.set(capturas),
+      error: () => this.errorPlacas.set('No se pudieron cargar las capturas de placas.')
     });
   }
 
